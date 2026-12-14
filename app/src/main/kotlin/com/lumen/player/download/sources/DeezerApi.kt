@@ -75,6 +75,9 @@ data class DzAlbum(
 data class DzSearch(val data: List<DzTrack> = emptyList(), val error: DzError? = null)
 
 @Serializable
+data class DzArtistList(val data: List<DzArtist> = emptyList(), val error: DzError? = null)
+
+@Serializable
 data class DzAlbumSearch(val data: List<DzAlbum> = emptyList(), val error: DzError? = null)
 
 object DeezerParse {
@@ -83,6 +86,7 @@ object DeezerParse {
     fun track(text: String) = LumenJson.decodeFromString<DzTrack>(text)
     fun album(text: String) = LumenJson.decodeFromString<DzAlbum>(text)
     fun artist(text: String) = LumenJson.decodeFromString<DzArtist>(text)
+    fun artists(text: String) = LumenJson.decodeFromString<DzArtistList>(text)
     fun errorCode(text: String): Int? = runCatching {
         LumenJson.decodeFromString<DzSearch>(text).error?.code
     }.getOrNull()
@@ -127,4 +131,11 @@ class DeezerApi @Inject constructor(private val http: Http) {
     suspend fun album(id: Long): DzAlbum = DeezerParse.album(get("album/$id"))
 
     suspend fun artist(id: Long): DzArtist = DeezerParse.artist(get("artist/$id"))
+
+    // for recommendations: artists this one's listeners also like, its most popular songs, songs in its style
+    suspend fun relatedArtists(id: Long, limit: Int): List<DzArtist> = DeezerParse.artists(get("artist/$id/related?limit=$limit")).data
+
+    suspend fun artistTop(id: Long, limit: Int): List<DzTrack> = DeezerParse.search(get("artist/$id/top?limit=$limit")).data
+
+    suspend fun artistRadio(id: Long, limit: Int): List<DzTrack> = DeezerParse.search(get("artist/$id/radio?limit=$limit")).data
 }

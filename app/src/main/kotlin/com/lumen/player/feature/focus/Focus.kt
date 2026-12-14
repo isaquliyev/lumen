@@ -68,8 +68,10 @@ import com.lumen.player.core.design.artistThumb
 import com.lumen.player.core.util.normalize
 import com.lumen.player.data.Focus
 import com.lumen.player.data.FocusRepository
+import com.lumen.player.data.SettingsRepository
 import com.lumen.player.data.TrackRepository
 import com.lumen.player.playback.PlayerConnection
+import com.lumen.player.playback.PlayMode
 import com.lumen.player.playback.QueueManager
 import com.lumen.player.playback.trackIdOf
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -95,6 +97,7 @@ class FocusViewModel @Inject constructor(
     private val queue: QueueManager,
     private val connection: PlayerConnection,
     private val events: AppEvents,
+    private val settings: SettingsRepository,
     artistDao: ArtistDao,
 ) : ViewModel() {
     val focus: StateFlow<Focus> = repository.focus
@@ -132,7 +135,9 @@ class FocusViewModel @Inject constructor(
 
     fun playFocused() = viewModelScope.launch {
         val songs = tracks.songs.first()
-        queue.play(songs, -1, PlayContext.ARTIST, focus.value.idList.firstOrNull(), "Focus", shuffle = true)
+        // Focus plays shuffled, or in Smart order when Smart is the chosen mode
+        val mode = if (settings.current().playMode == PlayMode.SMART) PlayMode.SMART else PlayMode.SHUFFLED
+        queue.play(songs, -1, PlayContext.ARTIST, focus.value.idList.firstOrNull(), "Focus", mode)
     }
 
 }

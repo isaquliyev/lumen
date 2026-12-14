@@ -32,6 +32,7 @@ class LumenApp : Application(), Configuration.Provider {
         scope.launch {
             maintenance.mergeDuplicateArtists()
             maintenance.reanalyseQuietSongs()
+            maintenance.analyseSongs()
         }
     }
 }

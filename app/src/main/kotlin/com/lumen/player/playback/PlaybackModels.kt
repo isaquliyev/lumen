@@ -64,4 +64,26 @@ data class SavedQueue(
     val contextType: String,
     val contextId: String?,
     val contextName: String,
-)
+    val mode: String? = null,
+) {
+    val playMode get() = mode?.let { runCatching { PlayMode.valueOf(it) }.getOrNull() } ?: if (shuffle) PlayMode.SHUFFLED else PlayMode.ORDERED
+}
+
+// how the songs of a list follow each other
+enum class PlayMode { ORDERED, SHUFFLED, SMART }
+
+// remembers the song the user just chose (tapped or queued) until the tracker starts it
+@Singleton
+class PickedHolder @Inject constructor() {
+    private var pending: String? = null
+
+    fun mark(trackId: String) {
+        pending = trackId
+    }
+
+    fun consume(trackId: String): Boolean {
+        val picked = pending == trackId
+        if (picked) pending = null
+        return picked
+    }
+}

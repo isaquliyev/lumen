@@ -62,7 +62,6 @@ import com.lumen.player.core.design.RadialClock
 import com.lumen.player.core.design.ScreenTitle
 import com.lumen.player.core.design.SegmentedTabs
 import com.lumen.player.core.design.Space
-import com.lumen.player.core.design.Sparkline
 import com.lumen.player.core.design.TrackRowItem
 import com.lumen.player.core.design.artistThumb
 import com.lumen.player.core.design.trackThumb
@@ -137,7 +136,9 @@ fun PulseScreen(viewModel: PulseViewModel = hiltViewModel()) {
                 )
             }
         }
-        if (d.idleSongs.isNotEmpty()) {
+        val allTime = kind == RangeKind.ALL
+        // the same list in every period, so it is shown once, under "All time"
+        if (allTime && d.idleSongs.isNotEmpty()) {
             item { Section("Not played lately", if (d.idleSongs.size > 5) (if (allIdle) "Show less" else "See all") else null) { allIdle = !allIdle } }
             val idle = if (allIdle) d.idleSongs else d.idleSongs.take(5)
             itemsIndexed(idle, key = { _, it -> "idle_${it.row.id}" }) { index, item ->
@@ -187,26 +188,33 @@ fun PulseScreen(viewModel: PulseViewModel = hiltViewModel()) {
         item {
             RadialClock(d.hours, LocalTime.now().hour, Modifier.padding(horizontal = 40.dp))
         }
-        item { Section("Week rhythm") }
-        item { BarRow(d.weekdays, listOf("M", "T", "W", "T", "F", "S", "S"), Modifier.padding(horizontal = Space.side)) }
-        if (kind != RangeKind.TODAY && kind != RangeKind.WEEK) {
+        // one day has no week rhythm
+        if (kind != RangeKind.TODAY) {
+            item { Section("Week rhythm") }
+            item { BarRow(d.weekdays, listOf("M", "T", "W", "T", "F", "S", "S"), Modifier.padding(horizontal = Space.side)) }
+        }
+        if (kind == RangeKind.MONTH || kind == RangeKind.YEAR) {
             item { Section("Calendar") }
-            item { CalendarHeatmap(d.period.days, d.days, yearMode = kind != RangeKind.MONTH, modifier = Modifier.padding(horizontal = Space.side)) }
+            item { CalendarHeatmap(d.period.days, d.days, yearMode = kind == RangeKind.YEAR, modifier = Modifier.padding(horizontal = Space.side)) }
         }
-        item { Section("Streaks") }
-        item {
-            StatRow(
-                "Current" to formatCount(d.streaks.current, "day"),
-                "Longest" to formatCount(d.streaks.longest, "day"),
-            )
-        }
-        item { Section("Discovery") }
-        item {
-            StatRow(
-                "Songs added" to "%,d".format(d.songsAdded),
-                "First listens" to "%,d".format(d.firstListens),
-                "New to you" to "${(d.newShare * 100).toInt()} %",
-            )
+        // streaks count every day ever, so they belong to "All time"
+        if (allTime) {
+            item { Section("Streaks") }
+            item {
+                StatRow(
+                    "Current" to formatCount(d.streaks.current, "day"),
+                    "Longest" to formatCount(d.streaks.longest, "day"),
+                )
+            }
+        } else {
+            item { Section("Discovery") }
+            item {
+                StatRow(
+                    "Songs added" to "%,d".format(d.songsAdded),
+                    "First listens" to "%,d".format(d.firstListens),
+                    "New to you" to "${(d.newShare * 100).toInt()} %",
+                )
+            }
         }
         item { Section("Habits") }
         item {
@@ -217,20 +225,23 @@ fun PulseScreen(viewModel: PulseViewModel = hiltViewModel()) {
             )
         }
         item {
-            StatRow(
+            if (kind == RangeKind.TODAY) StatRow("Longest session" to formatLength(d.sessions.longestMs))
+            else StatRow(
                 "Longest session" to formatLength(d.sessions.longestMs),
                 "Most active day" to (d.mostActiveDay?.let { it.day.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)) } ?: "–"),
             )
         }
-        item { Section("Library") }
-        item {
-            StatRow(
-                "Songs" to "%,d".format(d.librarySongs),
-                "Hours" to "%,d".format(d.libraryMs / 3_600_000),
-                "On disk" to formatBytes(d.libraryBytes),
-            )
+        // the library is the same in every period
+        if (allTime) {
+            item { Section("Library") }
+            item {
+                StatRow(
+                    "Songs" to "%,d".format(d.librarySongs),
+                    "Hours" to "%,d".format(d.libraryMs / 3_600_000),
+                    "On disk" to formatBytes(d.libraryBytes),
+                )
+            }
         }
-        if (d.growth.size > 1) item { Sparkline(d.growth.map { it.second.toFloat() }, Modifier.padding(horizontal = Space.side)) }
     }
 }
 

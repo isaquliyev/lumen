@@ -1,5 +1,15 @@
 package com.lumen.player.feature.settings
 
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.input.ImeAction
+import com.lumen.player.data.WeatherCity
+import com.lumen.player.feature.library.lumenFieldColors
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,6 +71,10 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
     var restoreFile by remember { mutableStateOf<File?>(null) }
     var resetStep by remember { mutableIntStateOf(0) }
     var infoOpen by remember { mutableStateOf(false) }
+    var lastFmOpen by remember { mutableStateOf(false) }
+    var cityOpen by remember { mutableStateOf(false) }
+    val weatherNow by viewModel.weatherNow.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { viewModel.loadWeatherNow() }
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = bottomPadding(LocalBottomSpace.current)) {
@@ -124,6 +138,29 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
         item { SettingsSection("Downloads") }
         item { SwitchRow("Wi-Fi only", "Wait for Wi-Fi before downloading.", settings.wifiOnly, "settings_wifi") { viewModel.setWifiOnly(it) } }
         item { InfoRow("Update downloader", "yt-dlp ${version ?: "…"}", tag = "settings_ytdlp", onClick = { viewModel.updateYtDlp() }) }
+
+        item { SettingsSection("Smart play") }
+        item {
+            val city = settings.weatherCity
+            InfoRow(
+                "City for weather",
+                if (city == null) "Optional. Smart play also learns what you play in sunny, rainy, cold or warm weather."
+                else listOfNotNull(city.label, weatherNow).joinToString(" · "),
+                tag = "settings_city",
+                onClick = { cityOpen = true },
+            )
+        }
+
+        item { SettingsSection("Recommendations") }
+        item {
+            InfoRow(
+                "Last.fm API key",
+                if (settings.lastFmKey.isNullOrBlank()) "Optional. Adds “listeners also like” from Last.fm to For you." else "Set. Tap to change or remove.",
+                tag = "settings_lastfm",
+                onClick = { lastFmOpen = true },
+            )
+        }
+        item { InfoRow("New For you list", "Find new songs now instead of tomorrow", tag = "settings_refresh_recs", onClick = { viewModel.refreshRecommendations() }) }
 
         item { SettingsSection("Listening data") }
         item { InfoRow("How it's counted", tag = "settings_how", onClick = { infoOpen = true }) }
@@ -192,6 +229,122 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
         }
     }
     if (infoOpen) HowItsCounted { infoOpen = false }
+    if (cityOpen) {
+        val search by viewModel.cities.collectAsStateWithLifecycle()
+        CityDialog(
+            hasCity = settings.weatherCity != null,
+            search = search,
+            onSearch = viewModel::searchCities,
+            onChoose = { city ->
+                cityOpen = false
+                viewModel.chooseCity(city)
+            },
+            onRemove = {
+                cityOpen = false
+                viewModel.removeCity()
+            },
+            onDismiss = {
+                cityOpen = false
+                viewModel.clearCitySearch()
+            },
+        )
+    }
+    if (lastFmOpen) LastFmKeyDialog(settings.lastFmKey.orEmpty(), onDismiss = { lastFmOpen = false }) { key ->
+        lastFmOpen = false
+        viewModel.setLastFmKey(key)
+    }
+}
+
+// only a city picked from Open-Meteo's search results can be saved, so the name is always a real place
+@Composable
+private fun CityDialog(
+    hasCity: Boolean,
+    search: CitySearch,
+    onSearch: (String) -> Unit,
+    onChoose: (WeatherCity) -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = LumenColors.ink2,
+        title = { Text("City for weather", style = LumenType.title, color = LumenColors.paper) },
+        text = {
+            Column {
+                Text("Only the city is sent to Open-Meteo to get its weather.", style = LumenType.label, color = LumenColors.paper2)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    query,
+                    { query = it },
+                    label = { Text("City") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
+                    colors = lumenFieldColors(),
+                    modifier = Modifier.fillMaxWidth().testTag("city_query"),
+                )
+                Spacer(Modifier.height(8.dp))
+                when (search) {
+                    CitySearch.Idle -> Unit
+                    CitySearch.Searching -> Text("Searching…", style = LumenType.label, color = LumenColors.paper3)
+                    is CitySearch.Failed -> Text(search.message, style = LumenType.label, color = LocalAccent.current.accent, modifier = Modifier.testTag("city_error"))
+                    is CitySearch.Found -> Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+                        search.cities.forEach { city ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onChoose(city) }
+                                    .padding(vertical = 10.dp)
+                                    .testTag("city_result"),
+                            ) {
+                                Text(city.name, style = LumenType.body, color = LumenColors.paper)
+                                if (city.detail.isNotEmpty()) Text(city.detail, style = LumenType.label, color = LumenColors.paper2)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSearch(query) }, enabled = query.isNotBlank(), modifier = Modifier.testTag("city_search")) {
+                Text("Search", color = if (query.isNotBlank()) LocalAccent.current.accent else LumenColors.paper3)
+            }
+        },
+        dismissButton = {
+            Row {
+                if (hasCity) TextButton(onClick = onRemove, modifier = Modifier.testTag("city_remove")) { Text("Remove", color = LumenColors.paper2) }
+                TextButton(onClick = onDismiss) { Text("Cancel", color = LumenColors.paper2) }
+            }
+        },
+    )
+}
+
+@Composable
+private fun LastFmKeyDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var key by remember { mutableStateOf(current) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = LumenColors.ink2,
+        title = { Text("Last.fm API key", style = LumenType.title, color = LumenColors.paper) },
+        text = {
+            Column {
+                Text(
+                    "Get a free key at last.fm/api/account/create. Only the API key is needed, not the shared secret.",
+                    style = LumenType.label,
+                    color = LumenColors.paper2,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(key, { key = it }, label = { Text("API key") }, singleLine = true, colors = lumenFieldColors(), modifier = Modifier.testTag("lastfm_key"))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(key) }, modifier = Modifier.testTag("lastfm_save")) {
+                Text(if (key.isBlank() && current.isNotBlank()) "Remove" else "Save", color = LocalAccent.current.accent)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = LumenColors.paper2) } },
+    )
 }
 
 @Composable

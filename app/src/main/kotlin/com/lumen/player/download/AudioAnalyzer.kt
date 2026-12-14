@@ -10,9 +10,9 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sqrt
 
-data class AudioAnalysis(val waveform: ByteArray, val gainDb: Float, val durationMs: Long)
+data class AudioAnalysis(val waveform: ByteArray, val gainDb: Float, val durationMs: Long, val sound: Sound?)
 
-// one decode pass: 96-bar waveform + gain towards -14 dB (from -12 to +12 dB)
+// one decode pass: 96-bar waveform + gain towards -14 dB (from -12 to +12 dB) + tempo and energy
 fun analyseAudio(file: File, bars: Int = 96, targetDb: Float = -14f): AudioAnalysis {
     val extractor = MediaExtractor().apply { setDataSource(file.absolutePath) }
     val index = (0 until extractor.trackCount).first {
@@ -25,6 +25,9 @@ fun analyseAudio(file: File, bars: Int = 96, targetDb: Float = -14f): AudioAnaly
     codec.configure(format, null, null, 0)
     codec.start()
     var floatOutput = false
+    var sampleRate = format.getIntegerOr(MediaFormat.KEY_SAMPLE_RATE, 44100)
+    var channels = format.getIntegerOr(MediaFormat.KEY_CHANNEL_COUNT, 2)
+    var meter: SoundMeter? = null
     val squares = DoubleArray(bars)
     val counts = LongArray(bars)
     var totalSquares = 0.0
@@ -52,22 +55,27 @@ fun analyseAudio(file: File, bars: Int = 96, targetDb: Float = -14f): AudioAnaly
                 val out = codec.outputFormat
                 floatOutput = out.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
                     out.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                sampleRate = out.getIntegerOr(MediaFormat.KEY_SAMPLE_RATE, sampleRate)
+                channels = out.getIntegerOr(MediaFormat.KEY_CHANNEL_COUNT, channels)
             } else if (outIndex >= 0) {
                 if (info.size > 0) {
                     val buffer = codec.getOutputBuffer(outIndex)!!.order(ByteOrder.nativeOrder())
                     buffer.position(info.offset)
                     buffer.limit(info.offset + info.size)
                     val bar = (info.presentationTimeUs * bars / durationUs).toInt().coerceIn(0, bars - 1)
+                    val sound = meter ?: SoundMeter(sampleRate, channels.coerceAtLeast(1)).also { meter = it }
                     if (floatOutput) {
                         val samples = buffer.asFloatBuffer()
                         while (samples.hasRemaining()) {
                             val v = samples.get().toDouble()
+                            sound.add(v.toFloat())
                             squares[bar] += v * v; counts[bar]++; totalSquares += v * v; totalCount++
                         }
                     } else {
                         val samples = buffer.asShortBuffer()
                         while (samples.hasRemaining()) {
                             val v = samples.get() / 32768.0
+                            sound.add(v.toFloat())
                             squares[bar] += v * v; counts[bar]++; totalSquares += v * v; totalCount++
                         }
                     }
@@ -84,5 +92,7 @@ fun analyseAudio(file: File, bars: Int = 96, targetDb: Float = -14f): AudioAnaly
     val waveform = ByteArray(bars) { ((rms[it] / peak).pow(0.7) * 255).toInt().toByte() }
     val overallDb = 20 * log10(sqrt(totalSquares / totalCount.coerceAtLeast(1)).coerceAtLeast(1e-9))
     val gain = (targetDb - overallDb).toFloat().coerceIn(-12f, 12f)
-    return AudioAnalysis(waveform, gain, durationUs / 1000)
+    return AudioAnalysis(waveform, gain, durationUs / 1000, runCatching { meter?.result() }.getOrNull())
 }
+
+private fun MediaFormat.getIntegerOr(key: String, fallback: Int) = if (containsKey(key)) getInteger(key) else fallback

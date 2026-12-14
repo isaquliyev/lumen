@@ -83,12 +83,13 @@ import com.lumen.player.download.decodeRequest
 import com.lumen.player.download.youtubeVideoId
 import com.lumen.player.download.sources.DzTrack
 import com.lumen.player.feature.shell.LocalBottomSpace
+import com.lumen.player.feature.player.MiniPlayer
 import com.lumen.player.feature.shell.LocalPlayer
 import com.lumen.player.playback.streamIdOf
 import com.lumen.player.feature.shell.bottomPadding
 
 @Composable
-fun AddScreen(onPlayTrack: (String) -> Unit = {}, viewModel: AddViewModel = hiltViewModel()) {
+fun AddScreen(onPlayTrack: (String) -> Unit = {}, onOpenPlayer: () -> Unit = {}, viewModel: AddViewModel = hiltViewModel()) {
     val query by viewModel.query.collectAsStateWithLifecycle()
     val results by viewModel.results.collectAsStateWithLifecycle()
     val ready by viewModel.ready.collectAsStateWithLifecycle()
@@ -208,7 +209,11 @@ fun AddScreen(onPlayTrack: (String) -> Unit = {}, viewModel: AddViewModel = hilt
             onCancel = viewModel::cancel,
             onPlay = onPlayTrack,
             preparing = preparing,
-            onStream = { track -> viewModel.stream(track, sheet.album.coverXl ?: sheet.album.coverMedium) },
+            onStream = { track -> viewModel.stream(track, sheet.album.coverXl ?: sheet.album.coverMedium, sheet) },
+            onOpenPlayer = {
+                viewModel.closeAlbum()
+                onOpenPlayer()
+            },
         )
     }
 
@@ -434,15 +439,19 @@ private fun AlbumSheetView(
     onPlay: (String) -> Unit,
     preparing: Long?,
     onStream: (DzTrack) -> Unit,
+    onOpenPlayer: () -> Unit,
 ) {
     val album = sheet.album
+    val player = LocalPlayer.current
+    val nowPlaying by player.nowPlaying.collectAsStateWithLifecycle()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = LumenColors.ink2,
         shape = RoundedCornerShape(topStart = Radii.sheet, topEnd = Radii.sheet),
     ) {
-        LazyColumn(Modifier.testTag("album_sheet"), contentPadding = PaddingValues(bottom = 32.dp)) {
+        // the sheet covers the app's mini player, so it has its own at the bottom
+        LazyColumn(Modifier.weight(1f, fill = false).testTag("album_sheet"), contentPadding = PaddingValues(bottom = 32.dp)) {
             item {
                 Row(Modifier.padding(horizontal = Space.side).padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     CoverImage(album.coverMedium, album.title, Modifier.size(88.dp), radius = Radii.card)
@@ -484,6 +493,9 @@ private fun AlbumSheetView(
                     onPlay = onPlay,
                 )
             }
+        }
+        nowPlaying?.let { track ->
+            MiniPlayer(track, player, onExpand = onOpenPlayer, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
         }
     }
 }

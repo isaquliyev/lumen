@@ -104,7 +104,8 @@ class PulseRepository @Inject constructor(
             val days = stats.days(from, to, off, ids).first().associate { LocalDate.parse(it.bucket) to it.listenedMs }
             val allDays = stats.days(0, Long.MAX_VALUE, off, ids).first()
             val streakDays = allDays.filter { it.listenedMs > 0 }.map { LocalDate.parse(it.bucket) }.toSet()
-            val mostActive = allDays.maxByOrNull { it.listenedMs }?.let { ActiveDay(LocalDate.parse(it.bucket), it.listenedMs) }
+            // the busiest day inside the chosen period
+            val mostActive = days.filterValues { it > 0 }.maxByOrNull { it.value }?.let { ActiveDay(it.key, it.value) }
             val artistMs = topArtistRows.associate { it.artistId to it.listenedMs }
             val sessions = StatsCalculator.sessions(events)
             val moment = StatsCalculator.onRepeatMoment(events, zone)

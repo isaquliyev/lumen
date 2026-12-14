@@ -1,5 +1,6 @@
 package com.lumen.player.feature.player
 
+import com.lumen.player.playback.PlayMode
 import com.lumen.player.core.AppEvents
 import com.lumen.player.core.db.DownloadJobDao
 import com.lumen.player.core.db.JobStatus
@@ -58,11 +59,11 @@ class PlayerViewModel @Inject constructor(
     val isPlaying = connection.isPlaying
     val durationMs = connection.durationMs
     val repeatMode = connection.repeatMode
-    val shuffle = connection.shuffle
+    val mode = connection.mode
     val queueUi = connection.queueUi
     val context = contextHolder.flow
     val sleep = extras.sleep
-    val shuffleMode: StateFlow<Boolean> = settings.settings.map { it.songsShuffle }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val playMode: StateFlow<PlayMode> = settings.settings.map { it.playMode }.stateIn(viewModelScope, SharingStarted.Eagerly, PlayMode.ORDERED)
 
     // null unless the playing song is streamed
     val streamSave: StateFlow<StreamSave?> = combine(nowPlaying, jobDao.observeLibraryDeezerLinks(), downloads.jobs) { row, links, jobs ->
@@ -99,13 +100,13 @@ class PlayerViewModel @Inject constructor(
 
     fun position(intervalMs: Long = 250) = connection.position(intervalMs)
 
-    fun setShuffleMode(on: Boolean, type: PlayContext, id: String?) = viewModelScope.launch {
-        settings.setSongsShuffle(on)
-        if (context.value.type == type && context.value.id == id && shuffle.value != on) queue.setShuffle(on)
+    fun setPlayMode(on: PlayMode, type: PlayContext, id: String?) = viewModelScope.launch {
+        settings.setPlayMode(on)
+        if (context.value.type == type && context.value.id == id && mode.value != on) queue.setMode(on)
     }
 
-    fun play(rows: List<TrackRow>, index: Int, context: PlayContext, contextId: String?, name: String, shuffle: Boolean = false) =
-        viewModelScope.launch { queue.play(rows, index, context, contextId, name, shuffle) }
+    fun play(rows: List<TrackRow>, index: Int, context: PlayContext, contextId: String?, name: String, mode: PlayMode = PlayMode.ORDERED) =
+        viewModelScope.launch { queue.play(rows, index, context, contextId, name, mode) }
 
     fun playIds(ids: List<String>, context: PlayContext = PlayContext.QUEUE, name: String = "Your queue") = viewModelScope.launch {
         queue.play(tracks.rows(ids), 0, context, null, name)

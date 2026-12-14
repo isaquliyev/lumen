@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lumen.player.playback.PlayMode
 import com.lumen.player.core.db.AlbumRow
 import com.lumen.player.core.db.PlayContext
 import com.lumen.player.core.db.TrackRow
@@ -137,7 +138,7 @@ private fun SongsTab(viewModel: LibraryViewModel) {
     val sort by viewModel.songSort.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val player = LocalPlayer.current
-    val shuffleOn by player.shuffleMode.collectAsStateWithLifecycle()
+    val playMode by player.playMode.collectAsStateWithLifecycle()
     val menu = LocalTrackMenu.current
     val nav = LocalNav.current
     val addToPlaylist = LocalAddToPlaylist.current
@@ -200,7 +201,7 @@ private fun SongsTab(viewModel: LibraryViewModel) {
                     track,
                     onClick = {
                         if (selecting) viewModel.toggleSelected(track.id)
-                        else player.play(songs, index, PlayContext.ALL_SONGS, null, "All songs", shuffle = shuffleOn)
+                        else player.play(songs, index, PlayContext.ALL_SONGS, null, "All songs", mode = playMode)
                     },
                     onLongClick = { viewModel.toggleSelected(track.id) },
                     onMore = if (selecting) null else ({ menu.open(track) }),

@@ -35,6 +35,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.lumen.player.playback.PlayMode
 import com.lumen.player.core.AppEvents
 import com.lumen.player.core.db.AlbumDao
 import com.lumen.player.core.db.AlbumRow
@@ -98,7 +99,7 @@ fun AlbumScreen(viewModel: AlbumViewModel = hiltViewModel()) {
     val album = state.album ?: return
     val songs = state.songs
     val player = LocalPlayer.current
-    val shuffleOn by player.shuffleMode.collectAsStateWithLifecycle()
+    val playMode by player.playMode.collectAsStateWithLifecycle()
     val nav = LocalNav.current
     val menu = LocalTrackMenu.current
     val coverTrack = songs.firstOrNull { it.id == album.coverTrackId } ?: songs.firstOrNull()
@@ -133,7 +134,7 @@ fun AlbumScreen(viewModel: AlbumViewModel = hiltViewModel()) {
                     )
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PillButton("Play", { player.play(songs, -1, PlayContext.ALBUM, album.id, album.title, shuffle = shuffleOn) }, icon = Icons.Rounded.PlayArrow, modifier = Modifier.testTag("album_play"))
+                        PillButton("Play", { player.play(songs, -1, PlayContext.ALBUM, album.id, album.title, mode = playMode) }, icon = Icons.Rounded.PlayArrow, modifier = Modifier.testTag("album_play"))
                         PlayModeButton(PlayContext.ALBUM, album.id)
                         HideToggle(album.hideSongs, { viewModel.setHideSongs(!album.hideSongs) })
                     }
@@ -141,7 +142,7 @@ fun AlbumScreen(viewModel: AlbumViewModel = hiltViewModel()) {
                 }
             }
             itemsIndexed(songs, key = { _, it -> it.id }) { index, track ->
-                TrackRowItem(track, onClick = { player.play(songs, index, PlayContext.ALBUM, album.id, album.title, shuffle = shuffleOn) }, onMore = { menu.open(track) })
+                TrackRowItem(track, onClick = { player.play(songs, index, PlayContext.ALBUM, album.id, album.title, mode = playMode) }, onMore = { menu.open(track) })
             }
         }
     }

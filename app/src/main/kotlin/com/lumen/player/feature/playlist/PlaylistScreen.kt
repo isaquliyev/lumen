@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lumen.player.playback.PlayMode
 import com.lumen.player.core.db.PlayContext
 import com.lumen.player.core.db.TrackRow
 import com.lumen.player.core.design.EmptyState
@@ -93,7 +94,7 @@ fun PlaylistScreen(viewModel: PlaylistViewModel = hiltViewModel()) {
     val playlist = state.playlist
     val nav = LocalNav.current
     val player = LocalPlayer.current
-    val shuffleOn by player.shuffleMode.collectAsStateWithLifecycle()
+    val playMode by player.playMode.collectAsStateWithLifecycle()
     val menu = LocalTrackMenu.current
     val haptics = LocalHapticFeedback.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -175,7 +176,7 @@ fun PlaylistScreen(viewModel: PlaylistViewModel = hiltViewModel()) {
                         }
                         Spacer(Modifier.height(16.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PillButton("Play", { player.play(songs, -1, PlayContext.PLAYLIST, playlist.id, playlist.name, shuffle = shuffleOn) },
+                            PillButton("Play", { player.play(songs, -1, PlayContext.PLAYLIST, playlist.id, playlist.name, mode = playMode) },
                                 icon = Icons.Rounded.PlayArrow, enabled = songs.isNotEmpty(), modifier = Modifier.testTag("playlist_play"))
                             PlayModeButton(PlayContext.PLAYLIST, playlist.id)
                             PillButton("Add songs", { nav.open(AddSongsRoute(playlist.id)) }, style = PillStyle.OUTLINED,
@@ -251,7 +252,7 @@ fun PlaylistScreen(viewModel: PlaylistViewModel = hiltViewModel()) {
                 }
             } else {
                 itemsIndexed(songs, key = { _, it -> it.id }) { index, track ->
-                    TrackRowItem(track, onClick = { player.play(songs, index, PlayContext.PLAYLIST, playlist.id, playlist.name, shuffle = shuffleOn) }, onMore = { menu.open(track) })
+                    TrackRowItem(track, onClick = { player.play(songs, index, PlayContext.PLAYLIST, playlist.id, playlist.name, mode = playMode) }, onMore = { menu.open(track) })
                 }
             }
         }

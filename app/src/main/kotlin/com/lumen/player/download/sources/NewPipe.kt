@@ -1,5 +1,6 @@
 package com.lumen.player.download.sources
 
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import com.lumen.player.core.net.DESKTOP_AGENT
 import com.lumen.player.core.net.Http
 import com.lumen.player.core.util.AudioCandidate
@@ -56,6 +57,19 @@ class NewPipeSource @Inject constructor(private val http: Http) {
             .sortedWith(compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> { it.format?.suffix == "m4a" }.thenByDescending { it.averageBitrate })
             .firstOrNull() ?: error("no audio stream")
         StreamUrl(audio.content, headersFor(audio.content))
+    }
+
+    // the YouTube Music radio ("mix") that starts from this song: songs its listeners also play
+    suspend fun mix(videoId: String): List<AudioCandidate> = withContext(Dispatchers.IO) {
+        init()
+        val urls = listOf("RDAMVM$videoId", "RD$videoId").map { "https://www.youtube.com/watch?v=$videoId&list=$it" }
+        val items = urls.firstNotNullOfOrNull { url ->
+            runCatching { PlaylistInfo.getInfo(ServiceList.YouTube, url).relatedItems.filterIsInstance<StreamInfoItem>() }.getOrNull()?.takeIf { it.isNotEmpty() }
+        }.orEmpty()
+        items.mapNotNull { item ->
+            val id = videoIdOf(item.url) ?: return@mapNotNull null
+            AudioCandidate(id, item.name.orEmpty(), item.uploaderName.orEmpty(), item.duration.toInt().takeIf { it > 0 })
+        }
     }
 
     private fun videoIdOf(url: String): String? = url.substringAfter("v=", "").substringBefore('&').takeIf { it.length == 11 }

@@ -295,6 +295,7 @@ class DownloadPipeline @Inject constructor(
             moveInto(audio, paths.resolve(relative))
         }
         db.trackDao().replaceAudio(track.id, relative, request.videoId, analysis?.waveform, analysis?.gainDb, paths.resolve(relative).length())
+        analysis?.sound?.let { db.trackDao().setSound(track.id, it.energy, it.bpm) }
         return Outcome.Done(track.id, "Audio replaced")
     }
 
@@ -363,9 +364,10 @@ class DownloadPipeline @Inject constructor(
                     trackPosition = resolved.trackPosition, durationMs = resolved.durationSec?.let { it * 1000L } ?: analysis?.durationMs ?: 0L,
                     audioFile = relative, hasCover = hasCover, lyricsKind = lyricsKind, lyricsOffsetMs = existing?.lyricsOffsetMs ?: 0,
                     genre = genre, releaseDate = resolved.releaseDate, isrc = resolved.isrc, deezerId = resolved.deezerId,
-                    spotifyId = resolved.spotifyId, youtubeId = videoId, bpm = resolved.bpm, explicit = resolved.explicit,
+                    spotifyId = resolved.spotifyId, youtubeId = videoId, bpm = resolved.bpm?.takeIf { it > 0 } ?: analysis?.sound?.bpm, explicit = resolved.explicit,
                     toneHue = coverTone?.hue, toneSat = coverTone?.saturation, waveform = analysis?.waveform, gainDb = analysis?.gainDb,
                     fileSize = paths.resolve(relative).length(), addedAt = now, likedAt = null, deletedAt = null,
+                    energy = analysis?.sound?.energy,
                 )
             )
             db.trackArtistDao().deleteForTrack(trackId)

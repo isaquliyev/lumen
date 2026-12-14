@@ -1,5 +1,7 @@
 package com.lumen.player.feature.home
 
+import com.lumen.player.feature.foryou.ForYouViewModel
+import com.lumen.player.feature.foryou.forYouSection
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -104,7 +106,13 @@ fun HomeHeader(onOpenSearch: () -> Unit, onOpenSettings: () -> Unit) {
 }
 
 @Composable
-fun HomeScreen(onOpenSettings: () -> Unit, onOpenSearch: () -> Unit, onOpenAdd: () -> Unit, viewModel: HomeViewModel = hiltViewModel()) {
+fun HomeScreen(
+    onOpenSettings: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenAdd: () -> Unit,
+    viewModel: HomeViewModel = hiltViewModel(),
+    forYou: ForYouViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val player = LocalPlayer.current
     val nav = LocalNav.current
@@ -151,6 +159,7 @@ fun HomeScreen(onOpenSettings: () -> Unit, onOpenSearch: () -> Unit, onOpenAdd: 
                 }
             }
         }
+        forYouSection(forYou)
         coverRow("on_repeat", "On repeat", "Last 30 days", state.onRepeat) { i -> player.play(state.onRepeat, i, PlayContext.HOME, "on_repeat", "On repeat") }
         coverRow("this_hour", "For this hour", "What you play around now", state.forThisHour) { i -> player.play(state.forThisHour, i, PlayContext.HOME, "this_hour", "For this hour") }
         if (state.playlists.isNotEmpty()) {

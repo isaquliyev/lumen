@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -105,6 +107,7 @@ import com.lumen.player.feature.library.LocalAddToPlaylist
 import com.lumen.player.feature.library.LocalTrackMenu
 import com.lumen.player.feature.shell.ArtistRoute
 import com.lumen.player.feature.shell.LocalNav
+import com.lumen.player.playback.PlayMode
 import com.lumen.player.playback.SleepState
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -150,7 +153,7 @@ fun NowPlaying(track: TrackRow, viewModel: PlayerViewModel, onCollapse: () -> Un
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val duration by viewModel.durationMs.collectAsStateWithLifecycle()
     val repeat by viewModel.repeatMode.collectAsStateWithLifecycle()
-    val shuffle by viewModel.shuffle.collectAsStateWithLifecycle()
+    val mode by viewModel.mode.collectAsStateWithLifecycle()
     val context by viewModel.context.collectAsStateWithLifecycle()
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
     val artists by viewModel.artists.collectAsStateWithLifecycle()
@@ -228,7 +231,7 @@ fun NowPlaying(track: TrackRow, viewModel: PlayerViewModel, onCollapse: () -> Un
                     Text("-" + formatClock(duration - shown), style = LumenType.numeric, color = LumenColors.paper3)
                 }
                 Spacer(Modifier.height(12.dp))
-                Controls(isPlaying, repeat, shuffle, viewModel) { haptics.performHapticFeedback(HapticFeedbackType.ContextClick) }
+                Controls(isPlaying, repeat, mode, viewModel) { haptics.performHapticFeedback(HapticFeedbackType.ContextClick) }
                 Spacer(Modifier.height(16.dp))
                 LyricsPeek(lyrics?.parsed?.lines, hasSynced, position + track.lyricsOffsetMs, lyrics?.kind) { lyricsOpen = true }
                 Spacer(Modifier.weight(1f))
@@ -280,15 +283,24 @@ private fun CoverPager(viewModel: PlayerViewModel) {
     if (entries.isEmpty()) return
     val pager = rememberPagerState(initialPage = queue.currentIndex.coerceIn(0, entries.lastIndex)) { entries.size }
     val latest by rememberUpdatedState(queue)
-    LaunchedEffect(queue.currentIndex) {
+    var swiped by remember { mutableStateOf(false) }
+    LaunchedEffect(pager) {
+        pager.interactionSource.interactions.collect { if (it is DragInteraction.Start) swiped = true }
+    }
+    // also runs when the song at the same position changes, and finishes a slide that was cut off
+    LaunchedEffect(queue.currentIndex, queue.current?.mediaId) {
         val target = queue.currentIndex
-        if (target in entries.indices && pager.currentPage != target) {
-            if (kotlin.math.abs(pager.currentPage - target) == 1) pager.animateScrollToPage(target) else pager.scrollToPage(target)
+        if (target !in entries.indices || pager.isScrollInProgress && swiped) return@LaunchedEffect
+        if (pager.currentPage != target || pager.currentPageOffsetFraction != 0f) {
+            if (kotlin.math.abs(pager.currentPage - target) <= 1) pager.animateScrollToPage(target) else pager.scrollToPage(target)
         }
     }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.drop(1).collect { page ->
-            if (page != latest.currentIndex && page in latest.entries.indices) viewModel.connection.seekToIndex(page)
+            val byUser = swiped
+            swiped = false
+            if (byUser && page != latest.currentIndex && page in latest.entries.indices) viewModel.connection.seekToIndex(page)
+            else if (latest.currentIndex in latest.entries.indices && page != latest.currentIndex) pager.scrollToPage(latest.currentIndex)
         }
     }
     HorizontalPager(pager, modifier = Modifier.fillMaxWidth().aspectRatio(1f).testTag("cover_pager"), pageSpacing = 16.dp, beyondViewportPageCount = 1) { page ->
@@ -335,11 +347,19 @@ private fun LikeButton(liked: Boolean, onToggle: () -> Unit) {
 }
 
 @Composable
-private fun Controls(isPlaying: Boolean, repeat: Int, shuffle: Boolean, viewModel: PlayerViewModel, tick: () -> Unit) {
+private fun Controls(isPlaying: Boolean, repeat: Int, mode: PlayMode, viewModel: PlayerViewModel, tick: () -> Unit) {
     val accent = LocalAccent.current.accent
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { viewModel.connection.toggleShuffle() }, modifier = Modifier.testTag("player_shuffle")) {
-            Icon(Icons.Rounded.Shuffle, "Shuffle", tint = if (shuffle) accent else LumenColors.paper2)
+        IconButton(onClick = { viewModel.connection.cycleMode() }, modifier = Modifier.testTag("player_shuffle")) {
+            Icon(
+                if (mode == PlayMode.SMART) Icons.Rounded.AutoAwesome else Icons.Rounded.Shuffle,
+                when (mode) {
+                    PlayMode.ORDERED -> "Ordered"
+                    PlayMode.SHUFFLED -> "Shuffled"
+                    PlayMode.SMART -> "Smart"
+                },
+                tint = if (mode == PlayMode.ORDERED) LumenColors.paper2 else accent,
+            )
         }
         IconButton(onClick = { viewModel.connection.previous() }, modifier = Modifier.size(56.dp).testTag("player_previous")) {
             Icon(Icons.Rounded.SkipPrevious, "Previous", tint = LumenColors.paper, modifier = Modifier.size(36.dp))

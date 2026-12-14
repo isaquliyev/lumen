@@ -1,6 +1,16 @@
 package com.lumen.player
 
 import com.lumen.player.core.db.LyricsKind
+import com.lumen.player.core.db.WeatherHourEntity
+import com.lumen.player.data.OpenMeteoParse
+import com.lumen.player.data.WeatherKind
+import com.lumen.player.core.util.AudioCandidate
+import com.lumen.player.data.songKey
+import com.lumen.player.data.videoSong
+import com.lumen.player.download.sources.LastFmArtist
+import com.lumen.player.download.sources.LastFmError
+import com.lumen.player.download.sources.LastFmParse
+import com.lumen.player.download.sources.LastFmTrack
 import com.lumen.player.download.sources.DeezerParse
 import com.lumen.player.download.sources.ItunesParse
 import com.lumen.player.download.sources.LrcLibPick
@@ -87,5 +97,41 @@ class ParsingTest {
         val merged = """{"id":"abc","requested_formats":[{"url":"https://rr2.googlevideo.com/b"}]}"""
         assertEquals("https://rr2.googlevideo.com/b", YtDlpParse.stream(merged).url)
         assertEquals(emptyMap<String, String>(), YtDlpParse.stream(merged).headers)
+    }
+
+    @Test
+    fun videoNamesToSongs() {
+        assertEquals("Justice" to "D.A.N.C.E.", videoSong(AudioCandidate("a", "D.A.N.C.E.", "Justice - Topic", 240)))
+        assertEquals("Daft Punk" to "Digital Love", videoSong(AudioCandidate("b", "Daft Punk - Digital Love (Official Video)", "Daft Punk", 300)))
+        assertEquals("Tame Impala" to "The Less I Know The Better", videoSong(AudioCandidate("c", "The Less I Know The Better [Official Audio] | 2015", "Tame Impala", 216)))
+        assertEquals(songKey("Daft Punk", "Get Lucky (feat. Pharrell Williams)"), songKey("daft punk", "Get Lucky"))
+    }
+
+    @Test
+    fun lastFmReplies() {
+        val tracks = """{"similartracks":{"track":[{"name":"D.A.N.C.E.","match":0.82,"artist":{"name":"Justice"}},{"name":"Cola","match":"0.5","artist":{"name":"CamelPhat"}}]}}"""
+        assertEquals(listOf(LastFmTrack("D.A.N.C.E.", "Justice", 0.82), LastFmTrack("Cola", "CamelPhat", 0.5)), LastFmParse.similarTracks(tracks))
+        val one = """{"similarartists":{"artist":{"name":"Justice","match":"1"}}}"""
+        assertEquals(listOf(LastFmArtist("Justice", 1.0)), LastFmParse.similarArtists(one))
+        val bad = """{"message":"Invalid API key - You must be granted a valid key by last.fm","error":10}"""
+        val error = runCatching { LastFmParse.similarArtists(bad) }.exceptionOrNull() as LastFmError
+        assertEquals(true, error.badKey)
+    }
+
+    @Test
+    fun openMeteoReplies() {
+        val cities = """{"results":[{"id":1,"name":"Budapest","latitude":47.5,"longitude":19.04,"country":"Hungary","admin1":"Budapest"},
+            {"id":2,"name":"Baku","latitude":40.38,"longitude":49.89,"country":"Azerbaijan","admin1":"Baku City"}],"generationtime_ms":0.5}"""
+        val found = OpenMeteoParse.cities(cities)
+        assertEquals(listOf("Budapest", "Baku"), found.map { it.name })
+        assertEquals("Hungary", found[0].detail)
+        assertEquals("Baku City, Azerbaijan", found[1].detail)
+        assertEquals(emptyList<Any>(), OpenMeteoParse.cities("""{"generationtime_ms":0.3}"""))
+        val hours = """{"hourly":{"time":[1764201600,1764205200,1764208800],"weather_code":[61,2,null],
+            "temperature_2m":[4.2,5.0,6.1],"is_day":[0,1,1]}}"""
+        assertEquals(
+            listOf(WeatherHourEntity(1764201600, WeatherKind.RAIN, 4.2f, false), WeatherHourEntity(1764205200, WeatherKind.CLOUDY, 5.0f, true)),
+            OpenMeteoParse.hours(hours),
+        )
     }
 }

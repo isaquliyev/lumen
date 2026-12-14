@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -24,6 +25,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.lumen.player.MainActivity
 import com.lumen.player.data.SettingsRepository
 import com.lumen.player.download.StreamResolver
+import com.lumen.player.playback.smart.SmartQueue
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +53,7 @@ class PlaybackService : MediaSessionService() {
     @Inject lateinit var extras: PlaybackExtras
     @Inject lateinit var tracker: ListeningTracker
     @Inject lateinit var resolver: StreamResolver
+    @Inject lateinit var smart: SmartQueue
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var session: MediaSession? = null
@@ -89,7 +92,27 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java).putExtra(EXTRA_OPEN_PLAYER, true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, player)
+        // Next from the app, the notification or headphones goes through here: in Smart mode the
+        // skip is counted first, so the song after it is already chosen with it in mind
+        val sessionPlayer = object : ForwardingPlayer(player) {
+            override fun seekToNext() {
+                beforeNext()
+                super.seekToNext()
+            }
+
+            override fun seekToNextMediaItem() {
+                beforeNext()
+                super.seekToNextMediaItem()
+            }
+        }
+        holder.skipNext = {
+            if (sessionPlayer.hasNextMediaItem()) sessionPlayer.seekToNext()
+            else if (sessionPlayer.mediaItemCount > 0) {
+                sessionPlayer.seekTo(0, 0)
+                sessionPlayer.play()
+            }
+        }
+        session = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(openPlayer)
             .setCallback(SessionCallback())
             .build()
@@ -147,6 +170,10 @@ class PlaybackService : MediaSessionService() {
         extras.attach(player, scope)
         extras.onRestoreVolume = { applyGain(player) }
         tracker.attach(player)
+        tracker.onClosed = { play ->
+            smart.recordClosed(play)
+            scope.launch { queue.smartReorder() }
+        }
 
         // restore the last queue, paused
         scope.launch {
@@ -181,6 +208,12 @@ class PlaybackService : MediaSessionService() {
         enhancer = if (sessionId == C.AUDIO_SESSION_ID_UNSET) null else runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
     }
 
+    private fun beforeNext() {
+        if (queue.mode.value != PlayMode.SMART) return
+        tracker.currentListen()?.let { (id, listened, duration) -> smart.recordSkipNow(id, listened, duration) }
+        queue.smartReorderNow()
+    }
+
     private fun startSaver(player: Player) {
         saver?.cancel()
         saver = scope.launch {
@@ -205,6 +238,7 @@ class PlaybackService : MediaSessionService() {
             enhancer?.release()
             enhancer = null
             extras.detach()
+            holder.skipNext = null
             holder.player.value = null
             s.player.release()
             s.release()

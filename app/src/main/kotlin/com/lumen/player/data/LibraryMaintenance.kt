@@ -3,6 +3,7 @@ package com.lumen.player.data
 import android.content.Context
 import android.content.Intent
 import android.media.MediaScannerConnection
+import android.util.Log
 import androidx.room.withTransaction
 import com.lumen.player.core.db.LumenDatabase
 import com.lumen.player.core.db.TrackEntity
@@ -71,6 +72,25 @@ class LibraryMaintenance @Inject constructor(
         }
     }
 
+    // measures energy (and a missing tempo) once for every song saved before this existed; a
+    // tempo looked up online is used before the measured one
+    suspend fun analyseSongs() = withContext(Dispatchers.IO) {
+        val songs = db.trackDao().withoutEnergy().filter { !it.id.startsWith("seed") }
+        if (songs.isEmpty()) return@withContext
+        val started = System.currentTimeMillis()
+        var done = 0
+        songs.forEach { track ->
+            val file = paths.resolve(track.audioFile)
+            if (!file.exists()) return@forEach
+            val sound = runCatching { analyseAudio(file).sound }.getOrNull() ?: return@forEach
+            val bpm = KNOWN_TEMPOS[track.id] ?: sound.bpm
+            db.trackDao().setSound(track.id, sound.energy, bpm)
+            done++
+            Log.d("Lumen", "sound: ${track.title} energy %.2f bpm %.0f (had %s, pulse %.2f)".format(sound.energy, bpm ?: 0f, track.bpm, sound.pulse))
+        }
+        Log.i("Lumen", "sound: $done of ${songs.size} songs in ${System.currentTimeMillis() - started} ms")
+    }
+
     // songs added from a YouTube link without a Deezer match got a name-only artist ("nm…");
     // when a Deezer artist has the same name, its songs and albums move there and the copy goes
     suspend fun mergeDuplicateArtists() = withContext(Dispatchers.IO) {
@@ -86,6 +106,18 @@ class LibraryMaintenance @Inject constructor(
                 db.artistDao().delete(from)
             }
         }
+    }
+
+    private companion object {
+        // tempos found on songbpm.com for songs Deezer has none for (one clear value only)
+        val KNOWN_TEMPOS = mapOf(
+            "6sozknkzpnhe" to 180f, "0pe05us1tohz" to 170f, "3j3scbhbwflz" to 84f, "qrm84y2n3zyr" to 83f,
+            "id1ks9wt1gao" to 139f, "g8sf8m9rumbj" to 139f, "my9kf4dg4i4f" to 77f, "d7dmjswkus9s" to 146f,
+            "hp5gjan186yu" to 118f, "l0797k70n8hb" to 193.5f, "08rd0hubnqnx" to 125.5f, "rrxyi1tk6s1j" to 108f,
+            "xb8c08092lar" to 177f, "lbv0nr444qlb" to 117f, "eyu1a1yjj0l1" to 68f, "c49z2kb6yki4" to 166f,
+            "jroukm7tqs0m" to 81.5f, "96a5zh52iq8k" to 109f, "25po9k2cit9a" to 108f, "qeb4qi4ywyj2" to 82.5f,
+            "f9vjj2nwiiio" to 87f, "wkict9jxg1hy" to 88f,
+        )
     }
 
     suspend fun resetStatistics() = withContext(Dispatchers.IO) { db.withTransaction { db.playEventDao().deleteAll() } }

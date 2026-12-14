@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -46,6 +45,8 @@ class PlayerConnection @Inject constructor(
     @ApplicationContext private val context: Context,
     private val queue: QueueManager,
     private val tracks: TrackRepository,
+    private val picked: PickedHolder,
+    private val holder: PlayerHolder,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var future: ListenableFuture<MediaController>? = null
@@ -60,15 +61,14 @@ class PlayerConnection @Inject constructor(
     val durationMs: StateFlow<Long> = _duration.asStateFlow()
     private val _repeat = MutableStateFlow(Player.REPEAT_MODE_OFF)
     val repeatMode: StateFlow<Int> = _repeat.asStateFlow()
-    private val _ids = MutableStateFlow<List<String>>(emptyList())
-    private val _index = MutableStateFlow(-1)
-    val shuffle = queue.shuffle
+    private val _queue = MutableStateFlow<Pair<List<String>, Int>>(emptyList<String>() to -1)
+    val mode = queue.mode
 
     val nowPlaying: StateFlow<TrackRow?> = _mediaId
         .flatMapLatest { id -> if (id == null) flowOf(null) else if (isStream(id)) flowOf(Streams.row(id)) else tracks.observe(trackIdOf(id)) }
         .stateIn(scope, SharingStarted.Eagerly, null)
 
-    val queueUi: StateFlow<QueueUi> = combine(_ids, _index) { ids, index -> ids to index }
+    val queueUi: StateFlow<QueueUi> = _queue
         .mapLatest { (ids, index) ->
             val rows = tracks.rows(ids.map(::trackIdOf).distinct()).associateBy { it.id }
             QueueUi(index, ids.mapIndexed { i, id -> QueueEntry(i, id, rows[trackIdOf(id)] ?: Streams.row(id), isUserQueued(id)) })
@@ -110,9 +110,9 @@ class PlayerConnection @Inject constructor(
         _mediaId.value = player.currentMediaItem?.mediaId
         _duration.value = player.duration.takeIf { it > 0 } ?: player.currentMediaItem?.mediaMetadata?.durationMs ?: 0L
         _repeat.value = player.repeatMode
-        _index.value = player.currentMediaItemIndex
         val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-        if (ids != _ids.value) _ids.value = ids
+        val state = ids to player.currentMediaItemIndex
+        if (state != _queue.value) _queue.value = state
     }
 
     // position is polled only while someone collects it (a visible player UI)
@@ -132,9 +132,12 @@ class PlayerConnection @Inject constructor(
         }
     }
 
-    // at the end of the queue, Next goes back to the first song
+    // at the end of the queue, Next goes back to the first song. In Smart mode Next goes straight to
+    // the service's player: the controller would first show the old next song for a moment, before
+    // Smart's pick (made with the skip in mind) arrives
     fun next() {
         val c = _controller.value ?: return
+        if (mode.value == PlayMode.SMART) holder.skipNext?.let { it(); return }
         if (c.hasNextMediaItem()) c.seekToNext()
         else if (c.mediaItemCount > 0) {
             c.seekTo(0, 0)
@@ -143,9 +146,13 @@ class PlayerConnection @Inject constructor(
     }
     fun previous() = _controller.value?.seekToPrevious()
     fun seekTo(ms: Long) = _controller.value?.seekTo(ms)
-    fun seekToIndex(index: Int) = _controller.value?.let { it.seekTo(index, 0); it.play() }
+    fun seekToIndex(index: Int) = _controller.value?.let {
+        if (index in 0 until it.mediaItemCount) picked.mark(trackIdOf(it.getMediaItemAt(index).mediaId))
+        it.seekTo(index, 0)
+        it.play()
+    }
     fun cycleRepeat() = _controller.value?.let { queue.cycleRepeat(it) }
-    fun toggleShuffle() = scope.launch { queue.toggleShuffle() }
+    fun cycleMode() = scope.launch { queue.cycleMode() }
     fun moveItem(from: Int, to: Int) = _controller.value?.moveMediaItem(from, to)
     fun removeItem(index: Int) = _controller.value?.removeMediaItem(index)
 }

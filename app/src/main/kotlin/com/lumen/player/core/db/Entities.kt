@@ -10,6 +10,7 @@ enum class ArtistRole { MAIN, FEATURED }
 enum class EndReason { COMPLETED, SKIPPED, STOPPED }
 enum class PlayContext { ALL_SONGS, PLAYLIST, LIKED, ARTIST, ALBUM, SEARCH, HOME, QUEUE, RECAP, DEBUG_SEED }
 enum class JobStatus { QUEUED, RUNNING, NEEDS_CHOICE, DONE, FAILED, CANCELLED }
+enum class RecFeedback { NONE, SKIPPED, DISMISSED }
 
 @Entity(tableName = "tracks", indices = [Index("deezer_id"), Index("isrc"), Index("added_at")])
 data class TrackEntity(
@@ -39,6 +40,7 @@ data class TrackEntity(
     @ColumnInfo(name = "added_at") val addedAt: Long,
     @ColumnInfo(name = "liked_at") val likedAt: Long?,
     @ColumnInfo(name = "deleted_at") val deletedAt: Long?,
+    val energy: Float? = null,
 ) {
     override fun equals(other: Any?) = other is TrackEntity && other.id == id && other.title == title &&
         other.deletedAt == deletedAt && other.likedAt == likedAt && other.waveform.contentEquals(waveform)
@@ -111,6 +113,8 @@ data class PlayEventEntity(
     @ColumnInfo(name = "focus_active") val focusActive: Boolean,
     @ColumnInfo(name = "session_id") val sessionId: String,
     @ColumnInfo(name = "first_listen") val firstListen: Boolean,
+    // the user chose this song (tapped it, or queued it), instead of it playing next by itself
+    @ColumnInfo(name = "user_picked", defaultValue = "0") val userPicked: Boolean = false,
 )
 
 @Entity(tableName = "download_jobs", indices = [Index("status")])
@@ -128,4 +132,33 @@ data class DownloadJobEntity(
     @ColumnInfo(name = "track_id") val trackId: String?,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)
+
+// a recommended song (not in the library); in_list = part of the current "For you" list,
+// feedback = skipped or "Not interested" (such songs and artists are not suggested again)
+@Entity(tableName = "recommendations")
+data class RecommendationEntity(
+    @PrimaryKey @ColumnInfo(name = "deezer_id") val deezerId: Long,
+    val title: String,
+    val artist: String,
+    val album: String?,
+    @ColumnInfo(name = "cover_url") val coverUrl: String?,
+    @ColumnInfo(name = "cover_big") val coverBig: String?,
+    @ColumnInfo(name = "duration_ms") val durationMs: Long,
+    @ColumnInfo(name = "video_id") val videoId: String?,
+    val reason: String,
+    @ColumnInfo(name = "new_artist") val newArtist: Boolean,
+    val position: Int,
+    @ColumnInfo(name = "in_list") val inList: Boolean,
+    val feedback: RecFeedback,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+)
+
+// one hour of weather in the user's city (Open-Meteo), used by Smart play
+@Entity(tableName = "weather_hours")
+data class WeatherHourEntity(
+    @PrimaryKey val hour: Long,
+    val kind: String,
+    @ColumnInfo(name = "temp_c") val tempC: Float,
+    @ColumnInfo(name = "is_day") val isDay: Boolean,
 )

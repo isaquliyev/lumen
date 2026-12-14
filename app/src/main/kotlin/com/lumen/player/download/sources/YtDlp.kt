@@ -137,6 +137,7 @@ class YtDlpAudio @Inject constructor(private val manager: YtDlpManager) {
             addOption("--dump-single-json")
             addOption("--no-warnings")
             addOption("--cache-dir", manager.cacheDir.absolutePath)
+            addOption("--force-ipv4")
         }
         val response = YoutubeDL.getInstance().execute(request)
         if (response.err.isNotBlank()) Log.d("Lumen", "yt-dlp stderr: ${response.err.take(500)}")
@@ -149,6 +150,7 @@ class YtDlpAudio @Inject constructor(private val manager: YtDlpManager) {
             addOption("--no-playlist")
             addOption("--no-warnings")
             addOption("--cache-dir", manager.cacheDir.absolutePath)
+            addOption("--force-ipv4")
         }
         YtDlpParse.video(YoutubeDL.getInstance().execute(request).out)
     }
@@ -161,6 +163,7 @@ class YtDlpAudio @Inject constructor(private val manager: YtDlpManager) {
             addOption("--no-playlist")
             addOption("--no-warnings")
             addOption("--cache-dir", manager.cacheDir.absolutePath)
+            addOption("--force-ipv4")
         }
         YtDlpParse.stream(YoutubeDL.getInstance().execute(request).out)
     }
@@ -173,6 +176,7 @@ class YtDlpAudio @Inject constructor(private val manager: YtDlpManager) {
             addOption("--no-mtime")
             addOption("--no-part")
             addOption("--cache-dir", manager.cacheDir.absolutePath)
+            addOption("--force-ipv4")
             addOption("-o", File(workDir, "$trackId.%(ext)s").absolutePath)
         }
         val response = YoutubeDL.getInstance().execute(request, jobId) { progress, _, _ ->

@@ -15,6 +15,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class SmartPlaylistRoute(val kind: String)
 @Serializable data class AddSongsRoute(val playlistId: String)
 @Serializable object LyricsRoute
+@Serializable object ForYouRoute
 
 interface Navigator {
     fun open(route: Any)

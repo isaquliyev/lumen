@@ -7,6 +7,7 @@ import com.lumen.player.core.TabRequest
 import com.lumen.player.core.storage.SnapshotManager
 import com.lumen.player.data.Settings
 import com.lumen.player.data.SettingsRepository
+import com.lumen.player.data.WeatherRepository
 import com.lumen.player.download.DownloadQueue
 import com.lumen.player.download.LinkHandler
 import com.lumen.player.playback.PlayerConnection
@@ -27,6 +28,7 @@ class MainViewModel @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
     private val events: AppEvents,
     private val player: dagger.Lazy<PlayerConnection>,
+    private val weather: dagger.Lazy<WeatherRepository>,
 ) : ViewModel() {
 
     fun openPlayer() = events.openPlayer()
@@ -42,6 +44,8 @@ class MainViewModel @Inject constructor(
             androidx.work.WorkManager.getInstance(context).cancelUniqueWork("recap-check")
             context.getSystemService(android.app.NotificationManager::class.java).deleteNotificationChannel("recaps")
             queue.get().resumeAfterStart()
+            // once per app start (not when the screen turns on again): this view model lives as long as the app's task
+            weather.get().refreshInBackground()
         }
     }
 

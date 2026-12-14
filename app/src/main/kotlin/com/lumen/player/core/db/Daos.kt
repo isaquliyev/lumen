@@ -13,6 +13,11 @@ interface TrackDao {
     @Query("SELECT $TRACK_ROW $TRACK_FROM WHERE t.deleted_at IS NULL AND $FOCUS_FILTER AND (:includeHidden OR $NOT_HIDDEN)")
     fun observeSongs(focusOff: Boolean, focusIds: List<String>, includeHidden: Boolean): Flow<List<TrackRow>>
 
+    // songs outside playlists kept out of the Library (those can hold podcasts or background sounds);
+    // songs of hidden artists and albums are included
+    @Query("SELECT t.id FROM tracks t WHERE t.deleted_at IS NULL AND $NOT_IN_HIDDEN_PLAYLIST")
+    suspend fun idsOutsideHiddenPlaylists(): List<String>
+
     @Query("SELECT $TRACK_ROW $TRACK_FROM WHERE t.deleted_at IS NULL AND t.liked_at IS NOT NULL ORDER BY t.liked_at DESC")
     fun observeLiked(): Flow<List<TrackRow>>
 
@@ -78,6 +83,20 @@ interface TrackDao {
 
     @Query("SELECT * FROM tracks WHERE deleted_at IS NULL")
     suspend fun allActive(): List<TrackEntity>
+
+    // what Smart play knows about each song (deleted songs too, their plays still teach it)
+    @Query(
+        "SELECT t.id AS id, t.genre AS genre, t.bpm AS bpm, t.gain_db AS gainDb, t.energy AS energy, " +
+            "(SELECT ta.artist_id FROM track_artists ta WHERE ta.track_id = t.id AND ta.position = 0) AS artistId FROM tracks t"
+    )
+    suspend fun smartFeatures(): List<SmartFeatures>
+
+    @Query("SELECT * FROM tracks WHERE deleted_at IS NULL AND energy IS NULL")
+    suspend fun withoutEnergy(): List<TrackEntity>
+
+    // the measured tempo only fills a missing one (Deezer's stays)
+    @Query("UPDATE tracks SET energy = :energy, bpm = CASE WHEN bpm IS NULL OR bpm <= 0 THEN :bpm ELSE bpm END WHERE id = :id")
+    suspend fun setSound(id: String, energy: Float, bpm: Float?)
 
     @Query("SELECT * FROM tracks WHERE deleted_at IS NULL AND gain_db = 0")
     suspend fun withZeroGain(): List<TrackEntity>
@@ -322,6 +341,9 @@ interface PlayEventDao {
     @Query("SELECT COUNT(*) FROM play_events")
     suspend fun count(): Int
 
+    @Query("SELECT MIN(started_at) FROM play_events")
+    suspend fun firstStartedAt(): Long?
+
     @Query("DELETE FROM play_events")
     suspend fun deleteAll()
 
@@ -378,4 +400,51 @@ interface DownloadJobDao {
 
     @Query("DELETE FROM download_jobs WHERE id = :id")
     suspend fun delete(id: String)
+}
+
+@Dao
+interface RecommendationDao {
+    @Query("SELECT * FROM recommendations WHERE in_list = 1 AND feedback != 'DISMISSED' ORDER BY position")
+    fun observeCurrent(): Flow<List<RecommendationEntity>>
+
+    @Query("SELECT * FROM recommendations")
+    suspend fun all(): List<RecommendationEntity>
+
+    @Query("SELECT MAX(created_at) FROM recommendations WHERE in_list = 1")
+    suspend fun listCreatedAt(): Long?
+
+    @Query("UPDATE recommendations SET feedback = :feedback WHERE deezer_id = :id")
+    suspend fun setFeedback(id: Long, feedback: RecFeedback)
+
+    @Query("UPDATE recommendations SET in_list = 0 WHERE in_list = 1")
+    suspend fun clearList()
+
+    @Upsert
+    suspend fun upsertAll(rows: List<RecommendationEntity>)
+
+    // old shown songs are forgotten after a while; skipped and dismissed ones are kept
+    @Query("DELETE FROM recommendations WHERE in_list = 0 AND feedback = 'NONE' AND created_at < :before")
+    suspend fun prune(before: Long)
+
+    @Transaction
+    suspend fun replaceList(rows: List<RecommendationEntity>, pruneBefore: Long) {
+        clearList()
+        upsertAll(rows)
+        prune(pruneBefore)
+    }
+}
+
+@Dao
+interface WeatherDao {
+    @Upsert
+    suspend fun upsertAll(hours: List<WeatherHourEntity>)
+
+    @Query("SELECT * FROM weather_hours")
+    suspend fun all(): List<WeatherHourEntity>
+
+    @Query("SELECT * FROM weather_hours WHERE hour = :hour")
+    suspend fun at(hour: Long): WeatherHourEntity?
+
+    @Query("SELECT MIN(hour) FROM weather_hours")
+    suspend fun firstHour(): Long?
 }

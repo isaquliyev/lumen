@@ -136,3 +136,5 @@ data class EventLite(
     val firstListen: Boolean,
     val sessionId: String,
 )
+
+data class SmartFeatures(val id: String, val genre: String?, val bpm: Float?, val gainDb: Float?, val artistId: String?, val energy: Float?)

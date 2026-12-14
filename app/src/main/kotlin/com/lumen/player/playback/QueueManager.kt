@@ -13,6 +13,7 @@ import com.lumen.player.core.db.TrackRow
 import com.lumen.player.core.net.LumenJson
 import com.lumen.player.core.storage.LumenPaths
 import com.lumen.player.data.TrackRepository
+import com.lumen.player.playback.smart.SmartQueue
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,10 +26,12 @@ import javax.inject.Singleton
 @Singleton
 class PlayerHolder @Inject constructor() {
     val player = MutableStateFlow<ExoPlayer?>(null)
+    // Next on the session's own player (Smart picks the song first); set by PlaybackService
+    var skipNext: (() -> Unit)? = null
     suspend fun await(): ExoPlayer = player.filterNotNull().first()
 }
 
-// the queue: our own shuffle (ExoPlayer always plays in order), play next, add to queue, persistence.
+// the queue: our own shuffle and Smart order (ExoPlayer always plays in order), play next, add to queue, persistence.
 // every method must be called on the main thread, like the player itself
 @Singleton
 class QueueManager @Inject constructor(
@@ -37,12 +40,16 @@ class QueueManager @Inject constructor(
     private val tracks: TrackRepository,
     private val paths: LumenPaths,
     private val store: DataStore<Preferences>,
+    private val smart: SmartQueue,
+    private val picked: PickedHolder,
 ) {
     private val key = stringPreferencesKey("saved_queue")
     private val repeatAllMigrated = booleanPreferencesKey("repeat_all_default")
     private var originalOrder: List<String> = emptyList()
-    private val _shuffle = MutableStateFlow(false)
-    val shuffle: StateFlow<Boolean> = _shuffle.asStateFlow()
+    // the list's songs as media items, so Smart can put them in a new order at any time
+    private val items = HashMap<String, MediaItem>()
+    private val _mode = MutableStateFlow(PlayMode.ORDERED)
+    val mode: StateFlow<PlayMode> = _mode.asStateFlow()
 
     var connectRequest: (() -> Unit)? = null
 
@@ -51,26 +58,82 @@ class QueueManager @Inject constructor(
         return holder.await()
     }
 
-    suspend fun play(rows: List<TrackRow>, startIndex: Int, context: PlayContext, contextId: String?, contextName: String, shuffle: Boolean = false) {
+    private companion object {
+        const val SMART_HISTORY = 50
+        const val SMART_HISTORY_MAX = 200
+    }
+
+    // a tapped song (startIndex in rows) is the user's pick; -1 means "Play" (random or Smart first song)
+    suspend fun play(rows: List<TrackRow>, startIndex: Int, context: PlayContext, contextId: String?, contextName: String, mode: PlayMode = PlayMode.ORDERED) {
         if (rows.isEmpty()) return
         val player = player()
-        val start = if (startIndex in rows.indices) startIndex else if (shuffle) rows.indices.random() else 0
-        val ordered = if (shuffle) listOf(rows[start]) + (rows.take(start) + rows.drop(start + 1)).shuffled() else rows
         originalOrder = rows.map { it.id }
-        _shuffle.value = shuffle
+        _mode.value = mode
         contextHolder.set(context, contextId, contextName)
-        player.setMediaItems(ordered.map { it.toMediaItem(paths) }, if (shuffle) 0 else start, 0L)
+        if (startIndex in rows.indices) picked.mark(rows[startIndex].id)
+        if (mode == PlayMode.SMART) {
+            remember(rows)
+            val ids = originalOrder.distinct()
+            val first = if (startIndex in rows.indices) rows[startIndex].id else smart.first(ids) ?: ids.first()
+            val tail = smart.order(ids, first, emptyList()) ?: ids.filter { it != first }.shuffled()
+            player.setMediaItems((listOf(first) + tail).mapNotNull { items[it] }, 0, 0L)
+        } else {
+            val shuffle = mode == PlayMode.SHUFFLED
+            val start = if (startIndex in rows.indices) startIndex else if (shuffle) rows.indices.random() else 0
+            val ordered = if (shuffle) listOf(rows[start]) + (rows.take(start) + rows.drop(start + 1)).shuffled() else rows
+            player.setMediaItems(ordered.map { it.toMediaItem(paths) }, if (shuffle) 0 else start, 0L)
+        }
         player.prepare()
         player.play()
     }
 
-    suspend fun playStream(item: MediaItem) {
+    private fun remember(rows: List<TrackRow>) {
+        items.clear()
+        rows.forEach { items[it.id] = it.toMediaItem(paths) }
+    }
+
+    // Smart mode: puts the songs after the current one (and after the user's queued songs) in a
+    // new Smart order; called when a song starts. Past 200 songs before the current one, the oldest
+    // are removed in one go (down to 50), so the playing position rarely shifts
+    suspend fun smartReorder() {
+        if (_mode.value != PlayMode.SMART) return
+        smart.model()
+        smartReorderNow()
+    }
+
+    // the same without waiting; used right before Next, so the skip is already counted
+    fun smartReorderNow() {
+        if (_mode.value != PlayMode.SMART) return
+        val player = holder.player.value ?: return
+        if (player.mediaItemCount == 0) return
+        val currentMediaId = player.currentMediaItem?.mediaId ?: return
+        if (isStream(currentMediaId)) return
+        val pool = originalOrder.filter { it in items }.distinct()
+        if (pool.size < 2) return
+        val current = player.currentMediaItemIndex
+        val currentId = trackIdOf(currentMediaId).takeIf { it in items }
+        val history = (current - 1 downTo maxOf(0, current - 5)).map { trackIdOf(player.getMediaItemAt(it).mediaId) }
+        val order = smart.order(pool, currentId, history) ?: return
+        val tailStart = current + 1 + userQueuedCount(player)
+        player.replaceMediaItems(tailStart, player.mediaItemCount, order.mapNotNull { items[it] })
+        if (current > SMART_HISTORY_MAX) player.removeMediaItems(0, current - SMART_HISTORY)
+    }
+
+    suspend fun playStream(item: MediaItem, name: String = "Streaming") {
         val player = player()
         originalOrder = emptyList()
-        contextHolder.set(PlayContext.QUEUE, null, "Streaming")
+        contextHolder.set(PlayContext.QUEUE, null, name)
         player.setMediaItems(listOf(item))
         player.prepare()
         player.play()
+    }
+
+    // adds a streamed song to the end of a stream list, only while that list is still the one playing
+    fun appendStream(item: MediaItem, firstMediaId: String): Boolean {
+        val player = holder.player.value ?: return false
+        if (player.mediaItemCount == 0 || player.getMediaItemAt(0).mediaId != firstMediaId) return false
+        player.addMediaItem(item)
+        return true
     }
 
     fun userQueuedCount(player: Player): Int {
@@ -96,15 +159,22 @@ class QueueManager @Inject constructor(
         if (playNow) player.seekTo(at, 0)
     }
 
-    suspend fun toggleShuffle() = setShuffle(!_shuffle.value)
+    // the player screen's button: Ordered -> Shuffled -> Smart -> Ordered
+    suspend fun cycleMode() = setMode(PlayMode.entries[(_mode.value.ordinal + 1) % PlayMode.entries.size])
 
-    suspend fun setShuffle(on: Boolean) {
+    suspend fun setMode(mode: PlayMode) {
         val player = player()
-        _shuffle.value = on
-        if (player.mediaItemCount == 0) return
+        val old = _mode.value
+        _mode.value = mode
+        if (player.mediaItemCount == 0 || old == mode) return
+        if (mode == PlayMode.SMART) {
+            if (originalOrder.any { it !in items }) remember(tracks.rows(originalOrder))
+            smartReorder()
+            return
+        }
         val current = player.currentMediaItemIndex
         val tailStart = current + 1 + userQueuedCount(player)
-        if (on) {
+        if (mode == PlayMode.SHUFFLED) {
             if (tailStart < player.mediaItemCount) {
                 val tail = (tailStart until player.mediaItemCount).map { player.getMediaItemAt(it) }.shuffled()
                 player.replaceMediaItems(tailStart, player.mediaItemCount, tail)
@@ -134,11 +204,13 @@ class QueueManager @Inject constructor(
         originalOrder = originalOrder.filter { it in ids }
         if (before.none { !isUserQueued(it.mediaId) } && after.none { !isUserQueued(it.mediaId) }) {
             val currentId = trackIdOf(player.currentMediaItem?.mediaId ?: return)
-            val others = fallback.filter { it.id != currentId }.let { if (_shuffle.value) it.shuffled() else it }
+            val others = fallback.filter { it.id != currentId }.let { if (_mode.value != PlayMode.ORDERED) it.shuffled() else it }
             player.addMediaItems(others.map { it.toMediaItem(paths) })
             originalOrder = listOf(currentId) + others.map { it.id }
+            others.forEach { items[it.id] = it.toMediaItem(paths) }
             contextHolder.set(PlayContext.ARTIST, fallback.firstOrNull()?.primaryArtistId, "Focus")
         }
+        smartReorder()
     }
 
     // queues saved before "repeat all" became the default have "off" only because it was the old
@@ -171,6 +243,7 @@ class QueueManager @Inject constructor(
             if (trackIdOf(player.getMediaItemAt(i).mediaId) in ids) player.removeMediaItem(i)
         }
         originalOrder = originalOrder.filter { it !in ids }
+        ids.forEach { items.remove(it) }
     }
 
     suspend fun save(player: Player) {
@@ -181,11 +254,12 @@ class QueueManager @Inject constructor(
             originalOrder = originalOrder,
             index = player.currentMediaItemIndex,
             positionMs = player.currentPosition,
-            shuffle = _shuffle.value,
+            shuffle = _mode.value != PlayMode.ORDERED,
             repeatMode = player.repeatMode,
             contextType = contextHolder.current.type.name,
             contextId = contextHolder.current.id,
             contextName = contextHolder.current.name,
+            mode = _mode.value.name,
         )
         store.edit { it[key] = LumenJson.encodeToString(SavedQueue.serializer(), saved) }
     }
@@ -199,8 +273,14 @@ class QueueManager @Inject constructor(
         val rows = tracks.rows(saved.mediaIds.map(::trackIdOf).distinct()).filter { it.deletedAt == null }.associateBy { it.id }
         val items = saved.mediaIds.mapNotNull { mediaId -> rows[trackIdOf(mediaId)]?.toMediaItem(paths, isUserQueued(mediaId)) }
         if (items.isEmpty()) return null
-        originalOrder = saved.originalOrder.filter { it in rows }
-        _shuffle.value = saved.shuffle
+        _mode.value = saved.playMode
+        if (saved.playMode == PlayMode.SMART) {
+            // Smart may have dropped old songs of the list from the queue, so the whole list is loaded
+            remember(tracks.rows(saved.originalOrder.distinct()).filter { it.deletedAt == null })
+            originalOrder = saved.originalOrder.filter { it in this.items }
+        } else {
+            originalOrder = saved.originalOrder.filter { it in rows }
+        }
         contextHolder.set(runCatching { PlayContext.valueOf(saved.contextType) }.getOrDefault(PlayContext.QUEUE), saved.contextId, saved.contextName)
         return items to saved.copy(index = saved.index.coerceIn(0, items.lastIndex))
     }

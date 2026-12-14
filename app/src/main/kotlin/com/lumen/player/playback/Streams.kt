@@ -5,7 +5,10 @@ import androidx.core.os.bundleOf
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.lumen.player.core.net.YouTubeIpv4Dns
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import com.lumen.player.core.db.LyricsKind
 import com.lumen.player.core.db.TrackRow
 import java.util.concurrent.ConcurrentHashMap
@@ -69,10 +72,16 @@ fun StreamInfo.toMediaItem(url: String): MediaItem =
         )
         .build()
 
-// the player's web requests; YouTube audio links need the headers yt-dlp used to get them
+// the player's web requests; YouTube audio links need the headers yt-dlp used to get them, and the
+// same IPv4 address (a link only works from the address that asked for it)
 @UnstableApi
 object StreamHttp {
-    val factory: DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+    private val client = OkHttpClient.Builder()
+        .dns(YouTubeIpv4Dns)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+    val factory: OkHttpDataSource.Factory = OkHttpDataSource.Factory(client)
 
     fun use(headers: Map<String, String>) {
         factory.setDefaultRequestProperties(headers)

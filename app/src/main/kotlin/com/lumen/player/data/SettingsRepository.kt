@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.lumen.player.playback.PlayMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -30,8 +31,10 @@ data class Settings(
     val songSort: String? = null,
     val artistSort: String? = null,
     val libraryTab: Int = 0,
-    val songsShuffle: Boolean = false,
+    val playMode: PlayMode = PlayMode.ORDERED,
     val pulseRange: String? = null,
+    val lastFmKey: String? = null,
+    val weatherCity: WeatherCity? = null,
 )
 
 @Singleton
@@ -52,7 +55,10 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val artistSort = stringPreferencesKey("artist_sort")
         val libraryTab = intPreferencesKey("library_tab")
         val songsShuffle = booleanPreferencesKey("songs_shuffle")
+        val playMode = stringPreferencesKey("play_mode")
         val pulseRange = stringPreferencesKey("pulse_range")
+        val lastFmKey = stringPreferencesKey("lastfm_key")
+        val weatherCity = stringPreferencesKey("weather_city")
         fun playlistSort(id: String) = stringPreferencesKey("playlist_sort_$id")
     }
 
@@ -71,8 +77,11 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             songSort = p[Keys.songSort],
             artistSort = p[Keys.artistSort],
             libraryTab = p[Keys.libraryTab] ?: 0,
-            songsShuffle = p[Keys.songsShuffle] ?: false,
+            playMode = p[Keys.playMode]?.let { runCatching { PlayMode.valueOf(it) }.getOrNull() }
+                ?: if (p[Keys.songsShuffle] == true) PlayMode.SHUFFLED else PlayMode.ORDERED,
             pulseRange = p[Keys.pulseRange],
+            lastFmKey = p[Keys.lastFmKey],
+            weatherCity = p[Keys.weatherCity]?.let(::decodeCity),
         )
     }
 
@@ -91,8 +100,11 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setSongSort(value: String) = store.edit { it[Keys.songSort] = value }
     suspend fun setArtistSort(value: String) = store.edit { it[Keys.artistSort] = value }
     suspend fun setLibraryTab(value: Int) = store.edit { it[Keys.libraryTab] = value }
-    suspend fun setSongsShuffle(value: Boolean) = store.edit { it[Keys.songsShuffle] = value }
+    suspend fun setPlayMode(mode: PlayMode) = store.edit { it[Keys.playMode] = mode.name }
     suspend fun setPulseRange(value: String) = store.edit { it[Keys.pulseRange] = value }
+    suspend fun setLastFmKey(value: String?) = store.edit { if (value.isNullOrBlank()) it.remove(Keys.lastFmKey) else it[Keys.lastFmKey] = value.trim() }
+
+    suspend fun setWeatherCity(city: WeatherCity?) = store.edit { if (city == null) it.remove(Keys.weatherCity) else it[Keys.weatherCity] = encodeCity(city) }
 
     fun playlistSort(id: String): Flow<String?> = store.data.map { it[Keys.playlistSort(id)] }
     suspend fun setPlaylistSort(id: String, value: String) = store.edit { it[Keys.playlistSort(id)] = value }

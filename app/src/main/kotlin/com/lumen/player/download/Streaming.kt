@@ -1,5 +1,13 @@
 package com.lumen.player.download
 
+import com.lumen.player.core.db.RecommendationEntity
+import com.lumen.player.core.storage.LumenPaths
+import com.lumen.player.data.TrackRepository
+import com.lumen.player.core.util.coreTitle
+import com.lumen.player.playback.QueueManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
@@ -60,6 +68,21 @@ class StreamResolver @Inject constructor(private val youtube: YtDlpAudio, privat
         }
     }
 
+    // a recommended song: its video is already known when it came from a YouTube Music radio
+    suspend fun prepare(rec: RecommendationEntity): MediaItem {
+        val info = Streams.get(streamIdOf(rec.deezerId)) ?: StreamInfo(
+            deezerId = rec.deezerId,
+            title = rec.title,
+            artist = rec.artist,
+            album = rec.album,
+            coverUrl = rec.coverBig ?: rec.coverUrl,
+            durationMs = rec.durationMs,
+            videoId = rec.videoId ?: findVideo(coreTitle(rec.title), rec.artist, (rec.durationMs / 1000).toInt().takeIf { it > 0 }),
+        )
+        Streams.put(info)
+        return mediaItem(info)
+    }
+
     // audio links stop working after a few hours, so every play gets a new one; after a playback
     // error the fresh link comes from yt-dlp, in case YouTube refused NewPipe's link
     suspend fun mediaItem(info: StreamInfo, ytDlpOnly: Boolean = false): MediaItem {
@@ -77,7 +100,12 @@ class StreamResolver @Inject constructor(private val youtube: YtDlpAudio, privat
         throw e
     } catch (e: Exception) {
         Log.w("Lumen", "NewPipe failed, using yt-dlp: ${e.javaClass.simpleName}: ${e.message?.take(160)}")
-        fallback()
+        try {
+            fallback()
+        } catch (failed: Exception) {
+            if (failed !is CancellationException) Log.w("Lumen", "yt-dlp failed too: ${failed.javaClass.simpleName}: ${failed.message?.take(160)}")
+            throw failed
+        }
     }
 }
 
@@ -116,6 +144,51 @@ class StreamSaver @Inject constructor(
         scope.launch {
             jobDao.observeLibraryDeezerLinks().collect { links ->
                 links.forEach { link -> pending.remove(link.deezerId)?.forEach { it(link.trackId) } }
+            }
+        }
+    }
+}
+
+// plays a list of streamed songs from one of them; the first plays as soon as its link is ready, the
+// others are added one by one in the background, in the list's order (then the ones before it, so the
+// list loops whole)
+@Singleton
+class StreamPlaylist @Inject constructor(
+    private val resolver: StreamResolver,
+    private val queue: QueueManager,
+    private val tracks: TrackRepository,
+    private val paths: LumenPaths,
+    @ApplicationScope private val scope: CoroutineScope,
+) {
+    private var feeder: Job? = null
+
+    // throws when the first song cannot be played (no internet, no audio found)
+    suspend fun play(list: List<RecommendationEntity>, start: Int, name: String) = play(list, start, name, { it.title }) { resolver.prepare(it) }
+
+    // an album from Add: songs already in the library play from their file, the others stream
+    suspend fun playAlbum(list: List<DzTrack>, start: Int, name: String, cover: String?, library: Map<Long, String>) =
+        play(list, start, name, { it.title }) { track ->
+            library[track.id]?.let { id -> tracks.rows(listOf(id)).firstOrNull { it.deletedAt == null }?.toMediaItem(paths) }
+                ?: resolver.prepare(track, cover)
+        }
+
+    private suspend fun <T> play(list: List<T>, start: Int, name: String, title: (T) -> String, prepare: suspend (T) -> MediaItem) {
+        feeder?.cancel()
+        val first = prepare(list[start])
+        withContext(Dispatchers.Main) { queue.playStream(first, name) }
+        val rest = list.drop(start + 1) + list.take(start)
+        feeder = scope.launch {
+            for (song in rest) {
+                val item = try {
+                    prepare(song)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("Lumen", "skipping ${title(song)}: ${e.message?.take(100)}")
+                    continue
+                }
+                // stop once something else was started in the meantime
+                if (!withContext(Dispatchers.Main) { queue.appendStream(item, first.mediaId) }) break
             }
         }
     }

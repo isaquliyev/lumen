@@ -6,10 +6,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -21,6 +24,18 @@ const val USER_AGENT = "Lumen/1.0 (personal music player)"
 const val DESKTOP_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36"
 
 val LumenJson = Json { ignoreUnknownKeys = true; coerceInputValues = true; explicitNulls = false }
+
+// YouTube can block a home's IPv6 address ("confirm you're not a bot") while its IPv4 one still
+// works, so YouTube hosts are reached over IPv4 when they have an IPv4 address
+object YouTubeIpv4Dns : Dns {
+    private val hosts = listOf("youtube.com", "googlevideo.com", "youtu.be", "youtube-nocookie.com", "youtubei.googleapis.com")
+
+    override fun lookup(hostname: String): List<InetAddress> {
+        val all = Dns.SYSTEM.lookup(hostname)
+        if (hosts.none { hostname == it || hostname.endsWith(".$it") }) return all
+        return all.filterIsInstance<Inet4Address>().ifEmpty { all }
+    }
+}
 
 class HttpException(val code: Int, message: String) : IOException(message)
 
@@ -45,6 +60,7 @@ class Http @Inject constructor() {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
+        .dns(YouTubeIpv4Dns)
         .addInterceptor { chain ->
             val request = chain.request()
             val builder = request.newBuilder()
@@ -58,6 +74,9 @@ class Http @Inject constructor() {
         "itunes.apple.com" to RateLimiter(1000),
         "lrclib.net" to RateLimiter(200),
         "open.spotify.com" to RateLimiter(300),
+        "api.open-meteo.com" to RateLimiter(300),
+        "geocoding-api.open-meteo.com" to RateLimiter(300),
+        "archive-api.open-meteo.com" to RateLimiter(300),
     )
 
     private suspend fun limit(url: String) {

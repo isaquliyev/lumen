@@ -1,5 +1,6 @@
 package com.lumen.player.feature.shell
 
+import com.lumen.player.feature.foryou.ForYouScreen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -209,13 +210,14 @@ fun AppShell(
                 }
                 composable<LibraryRoute> { LibraryScreen() }
                 composable<PulseRoute> { PulseScreen() }
-                composable<AddRoute> { AddScreen(onPlayTrack = { id -> player.playIds(listOf(id)) }) }
+                composable<AddRoute> { AddScreen(onPlayTrack = { id -> player.playIds(listOf(id)) }, onOpenPlayer = { expanded = true }) }
                 composable<SettingsRoute> { SettingsScreen(onBack = { navController.popBackStack() }) }
                 composable<SearchRoute> { SearchScreen() }
                 composable<ArtistRoute> { ArtistScreen() }
                 composable<AlbumRoute> { AlbumScreen() }
                 composable<PlaylistRoute> { PlaylistScreen() }
                 composable<SmartPlaylistRoute> { SmartPlaylistScreen() }
+                composable<ForYouRoute> { ForYouScreen() }
                 composable<AddSongsRoute> { AddSongsScreen() }
             }
             if (focused != null) FocusVignette(focused.accent, Modifier.fillMaxSize())

@@ -9,7 +9,9 @@ import com.lumen.player.core.net.isOffline
 import com.lumen.player.download.DownloadQueue
 import com.lumen.player.download.DownloadRequest
 import com.lumen.player.download.JobFailure
+import com.lumen.player.download.sources.YtDlpError
 import com.lumen.player.download.LinkHandler
+import com.lumen.player.download.StreamPlaylist
 import com.lumen.player.download.StreamResolver
 import com.lumen.player.download.sources.DeezerApi
 import com.lumen.player.download.sources.DzAlbum
@@ -51,6 +53,7 @@ class AddViewModel @Inject constructor(
     private val events: AppEvents,
     private val resolver: StreamResolver,
     private val player: QueueManager,
+    private val streamList: StreamPlaylist,
     ytdlp: YtDlpManager,
     jobDao: DownloadJobDao,
 ) : ViewModel() {
@@ -92,18 +95,22 @@ class AddViewModel @Inject constructor(
     val preparing: StateFlow<Long?> = _preparing.asStateFlow()
     private var streamJob: Job? = null
 
-    fun stream(track: DzTrack, cover: String?) {
+    // a song from an album plays with the album's next songs after it, in order
+    fun stream(track: DzTrack, cover: String?, album: AlbumSheet? = null) {
         streamJob?.cancel()
         _preparing.value = track.id
         streamJob = viewModelScope.launch {
             try {
-                player.playStream(resolver.prepare(track, cover))
+                val start = album?.tracks?.indexOfFirst { it.id == track.id } ?: -1
+                if (album != null && start >= 0) streamList.playAlbum(album.tracks, start, album.album.title, cover, inLibrary.value)
+                else player.playStream(resolver.prepare(track, cover))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 events.show(
                     when {
                         e.isOffline() -> "No internet connection."
+                        e is YtDlpError && e.botCheck -> "YouTube asked to confirm you're not a bot. Try again later."
                         e is JobFailure -> e.message ?: "Couldn't play this song right now."
                         else -> "Couldn't play this song right now."
                     }

@@ -6,6 +6,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -220,7 +222,22 @@ fun CalendarHeatmap(days: List<LocalDate>, values: Map<LocalDate, Long>, yearMod
         val lead = recent.first().dayOfWeek.value - DayOfWeek.MONDAY.value
         val cells: List<LocalDate?> = List(lead) { null } + recent
         val weeks = cells.chunked(7)
-        Canvas(modifier.fillMaxWidth().aspectRatio(weeks.size / 7f)) {
+        // month names above the week where each month starts
+        val starts = weeks.mapIndexedNotNull { w, week -> week.firstOrNull { it != null && it.dayOfMonth == 1 }?.let { w to it } }
+        Column(modifier.fillMaxWidth()) {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                val cellWidth = maxWidth / weeks.size
+                starts.forEach { (w, day) ->
+                    Text(
+                        day.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH),
+                        style = LumenType.numeric,
+                        color = LumenColors.paper3,
+                        maxLines = 1,
+                        modifier = Modifier.offset(x = cellWidth * w),
+                    )
+                }
+            }
+        Canvas(Modifier.fillMaxWidth().aspectRatio(weeks.size / 7f)) {
             val cell = size.width / weeks.size
             weeks.forEachIndexed { w, week ->
                 week.forEachIndexed { d, day ->
@@ -229,6 +246,7 @@ fun CalendarHeatmap(days: List<LocalDate>, values: Map<LocalDate, Long>, yearMod
                     )
                 }
             }
+        }
         }
     }
 }

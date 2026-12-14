@@ -38,6 +38,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.lumen.player.playback.PlayMode
 import com.lumen.player.core.AppEvents
 import com.lumen.player.core.db.AlbumDao
 import com.lumen.player.core.db.AlbumRow
@@ -141,7 +142,7 @@ fun ArtistScreen(viewModel: ArtistViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val artist = state.artist ?: return
     val player = LocalPlayer.current
-    val shuffleOn by player.shuffleMode.collectAsStateWithLifecycle()
+    val playMode by player.playMode.collectAsStateWithLifecycle()
     val nav = LocalNav.current
     val menu = LocalTrackMenu.current
     val paths = LocalPaths.current
@@ -191,7 +192,7 @@ fun ArtistScreen(viewModel: ArtistViewModel = hiltViewModel()) {
                     }
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PillButton("Play", { player.play(playable, -1, PlayContext.ARTIST, artist.id, artist.name, shuffle = shuffleOn) },
+                        PillButton("Play", { player.play(playable, -1, PlayContext.ARTIST, artist.id, artist.name, mode = playMode) },
                             icon = Icons.Rounded.PlayArrow, modifier = Modifier.testTag("artist_play"))
                         PlayModeButton(PlayContext.ARTIST, artist.id)
                         HideToggle(artist.hideSongs, { viewModel.setHideSongs(!artist.hideSongs) })
@@ -201,13 +202,13 @@ fun ArtistScreen(viewModel: ArtistViewModel = hiltViewModel()) {
             if (state.topSongs.isNotEmpty()) {
                 item { SectionHeader("Your top songs", Modifier.padding(top = 8.dp)) }
                 itemsIndexed(state.topSongs, key = { _, it -> "top_${it.id}" }) { index, track ->
-                    TrackRowItem(track, onClick = { player.play(state.topSongs, index, PlayContext.ARTIST, artist.id, artist.name, shuffle = shuffleOn) }, onMore = { menu.open(track) })
+                    TrackRowItem(track, onClick = { player.play(state.topSongs, index, PlayContext.ARTIST, artist.id, artist.name, mode = playMode) }, onMore = { menu.open(track) })
                 }
             }
             if (state.songs.isNotEmpty()) {
                 item { SectionHeader("All songs", Modifier.padding(top = 8.dp)) }
                 itemsIndexed(state.songs, key = { _, it -> "all_${it.id}" }) { index, track ->
-                    TrackRowItem(track, onClick = { player.play(state.songs, index, PlayContext.ARTIST, artist.id, artist.name, shuffle = shuffleOn) }, onMore = { menu.open(track) })
+                    TrackRowItem(track, onClick = { player.play(state.songs, index, PlayContext.ARTIST, artist.id, artist.name, mode = playMode) }, onMore = { menu.open(track) })
                 }
             }
             if (state.albums.isNotEmpty()) {
@@ -221,7 +222,7 @@ fun ArtistScreen(viewModel: ArtistViewModel = hiltViewModel()) {
             if (state.appearsOn.isNotEmpty()) {
                 item { SectionHeader("Appears on", Modifier.padding(top = 8.dp)) }
                 itemsIndexed(state.appearsOn, key = { _, it -> "feat_${it.id}" }) { index, track ->
-                    TrackRowItem(track, onClick = { player.play(state.appearsOn, index, PlayContext.ARTIST, artist.id, artist.name, shuffle = shuffleOn) }, onMore = { menu.open(track) })
+                    TrackRowItem(track, onClick = { player.play(state.appearsOn, index, PlayContext.ARTIST, artist.id, artist.name, mode = playMode) }, onMore = { menu.open(track) })
                 }
             }
         }

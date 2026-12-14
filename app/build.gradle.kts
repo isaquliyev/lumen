@@ -96,6 +96,7 @@ dependencies {
     implementation(libs.coil.network)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
+    implementation(libs.androidx.media3.okhttp)
     implementation(libs.kotlinx.coroutines.guava)
     implementation(libs.reorderable)
     implementation(libs.hilt.android)
